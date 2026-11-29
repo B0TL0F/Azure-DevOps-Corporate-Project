@@ -1,0 +1,27 @@
+---
+- name: Deploy the application to k3s
+  hosts: k3s
+  become: true
+  tasks:
+    - name: Create a folder for the Kubernetes files
+      ansible.builtin.file:
+        path: /opt/shackpulse/k8s
+        state: directory
+        mode: "0755"
+
+    - name: Copy the PostgreSQL file to k3s
+      ansible.builtin.copy:
+        src: ../k8s/postgres.yml
+        dest: /opt/shackpulse/k8s/postgres.yml
+        mode: "0644"
+
+    - name: Apply the PostgreSQL file
+      ansible.builtin.command:
+        cmd: k3s kubectl apply -f /opt/shackpulse/k8s/postgres.yml
+      register: apply_result
+      changed_when: "'created' in apply_result.stdout or 'configured' in apply_result.stdout"
+
+    - name: Wait until PostgreSQL is ready
+      ansible.builtin.command:
+        cmd: k3s kubectl -n shackpulse rollout status statefulset/postgres --timeout=180s
+      changed_when: false
