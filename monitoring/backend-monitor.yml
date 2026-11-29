@@ -1,0 +1,18 @@
+# Tells Prometheus to collect the backend metrics
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: backend
+  namespace: monitoring
+spec:
+  # Look for the Service in the app namespace
+  namespaceSelector:
+    matchNames:
+      - shackpulse
+  selector:
+    matchLabels:
+      app: backend
+  endpoints:
+    - port: http          # the port name in the backend Service
+      path: /metrics
+      interval: 30s

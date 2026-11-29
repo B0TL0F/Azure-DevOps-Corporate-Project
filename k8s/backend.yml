@@ -5,11 +5,14 @@ kind: Service
 metadata:
   name: backend
   namespace: shackpulse
+  labels:
+    app: backend        # Prometheus uses this to find the Service
 spec:
   selector:
     app: backend
   ports:
-    - port: 8080
+    - name: http
+      port: 8080
       targetPort: 8080
 
 ---
