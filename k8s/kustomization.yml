@@ -16,6 +16,6 @@ resources:
 # The pipeline changes newTag after every build.
 images:
 - name: shubhamacr01.azurecr.io/shackpulse-api
-  newTag: 60d3681801a4ba7e60cc22077c32a37e529b267a
+  newTag: a1b74c9a76cb51b6fd459a8184efdb4df1918c96
 - name: shubhamacr01.azurecr.io/shackpulse-web
-  newTag: 60d3681801a4ba7e60cc22077c32a37e529b267a
+  newTag: a1b74c9a76cb51b6fd459a8184efdb4df1918c96
