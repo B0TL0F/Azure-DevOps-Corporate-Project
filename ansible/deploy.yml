@@ -11,6 +11,20 @@
       - frontend.yml
       - ingress.yml
   tasks:
+    # If the app is already running, keep its version, so that
+    # this playbook does not undo a deployment made by the pipeline
+    - name: Check which version is running
+      ansible.builtin.command:
+        cmd: k3s kubectl -n shackpulse get deployment backend -o jsonpath={.spec.template.spec.containers[0].image}
+      register: running_image
+      changed_when: false
+      failed_when: false
+
+    - name: Use the running version
+      ansible.builtin.set_fact:
+        image_tag: "{{ running_image.stdout.split(':') | last }}"
+      when: running_image.rc == 0
+
     - name: Create a folder for the Kubernetes files
       ansible.builtin.file:
         path: /opt/shackpulse/k8s
