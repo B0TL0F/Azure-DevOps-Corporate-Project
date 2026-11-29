@@ -1,0 +1,39 @@
+---
+  - name: Acr-Setup
+    hosts: k3s
+    become: true
+    tasks:
+      - name: Install Azure CLI
+        ansible.builtin.shell:
+          cmd:  curl -sL https://aka.ms/InstallAzureCLIDeb | bash
+          creates: /usr/bin/az
+      - name: Create namespace
+        ansible.builtin.shell:
+          cmd: k3s kubectl get namespace shackpulse || k3s kubectl create namespace shackpulse
+        register: ns_result
+        changed_when: "'created' in ns_result.stdout"
+      - name: Copy file secret.sh
+        ansible.builtin.copy:
+          src: refresh-acr-secret.sh
+          dest: /usr/local/bin/refresh-acr-secret.sh
+          mode: "0755"
+      - name: Copy file refresh.service
+        ansible.builtin.copy:
+          src: acr-refresh.service
+          dest: /etc/systemd/system/acr-refresh.service
+          mode: "0644"
+      - name: Copy file refresh.timer
+        ansible.builtin.copy:
+          src: acr-refresh.timer
+          dest: /etc/systemd/system/acr-refresh.timer
+          mode: "0644"
+      - name: Reload systemd and run service
+        ansible.builtin.systemd_service:
+          daemon_reload: true
+          name: acr-refresh.service
+          state: started
+      - name: turn on timer
+        ansible.builtin.systemd_service:
+          name: acr-refresh.timer
+          state: started
+          enabled: true

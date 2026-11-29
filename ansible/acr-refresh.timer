@@ -1,0 +1,9 @@
+[Unit]
+Description=Run the ACR secret refresh every 2 hours
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2h
+
+[Install]
+WantedBy=timers.target
