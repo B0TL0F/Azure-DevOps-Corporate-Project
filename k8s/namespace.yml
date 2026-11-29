@@ -1,0 +1,8 @@
+# The namespace where the whole app runs
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shackpulse
+  annotations:
+    # Never let Argo CD delete this. Deleting it also deletes the database.
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false

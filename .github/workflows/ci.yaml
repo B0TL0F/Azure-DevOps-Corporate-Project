@@ -134,37 +134,45 @@ jobs:
           push: true
           tags: ${{ vars.ACR_LOGIN_SERVER }}/${{ matrix.image }}:${{ github.sha }}
 
-  deploy:
-    name: Deploy to k3s
+  update-tags:
+    name: Update image tags
     needs: push
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
-      id-token: write
-    # Only one deployment can run at a time
+      contents: write
+    # Only one run can update the file at a time
     concurrency:
-      group: deploy-k3s
+      group: update-tags
       cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@v6.1.0
-      - name: Log in to Azure
-        uses: azure/login@v3.1.0
         with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Deploy the new images
-        run: |
-          az vm run-command invoke \
-            --resource-group rg-shackpulse \
-            --name vm-k3s \
-            --command-id RunShellScript \
-            --scripts @scripts/deploy-app.sh \
-            --parameters "${{ github.sha }}" \
-            --query "value[0].message" \
-            --output tsv | tee result.txt
+          ref: main
 
-          # Run Command can succeed even if the script fails, so check the output
-          grep -q "DEPLOY_SUCCESS" result.txt
+      - name: Set the new image tags
+        working-directory: k8s
+        env:
+          REGISTRY: ${{ vars.ACR_LOGIN_SERVER }}
+          TAG: ${{ github.sha }}
+        run: |
+          kustomize edit set image \
+            "$REGISTRY/shackpulse-api:$TAG" \
+            "$REGISTRY/shackpulse-web:$TAG"
+
+      # Argo CD sees this commit and deploys the new version
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/kustomization.yml
+
+          # Nothing to do if the tags are already the same
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+
+          git commit -m "Deploy ${GITHUB_SHA::7} [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
