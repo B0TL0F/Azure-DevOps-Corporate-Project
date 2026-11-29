@@ -1,0 +1,19 @@
+# Our own alert
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shackpulse-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: shackpulse
+      rules:
+        - alert: BackendDown
+          # True when Prometheus cannot reach any backend pod
+          expr: absent(up{namespace="shackpulse", service="backend"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ShackPulse backend is down"
+            description: "Prometheus has not reached the backend for 2 minutes."

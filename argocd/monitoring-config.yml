@@ -1,0 +1,27 @@
+# Applies our own monitoring files from the monitoring folder
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-config
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/B0TL0F/Azure-DevOps-Corporate-Project.git
+    targetRevision: main
+    path: monitoring
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - SkipDryRunOnMissingResource=true
+    retry:               # try again while the chart is still installing
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 3m
