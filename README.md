@@ -78,45 +78,88 @@ The backend tests need a running PostgreSQL. By default they connect to `localho
 - The official nginx container images render files from `/etc/nginx/templates/*.template` into `/etc/nginx/conf.d/` at start, filling in environment variables.
 - For local development, `npm run dev` serves on port `5173` and forwards `/api` to `http://localhost:8080`.
 
-## Checkpoint (2026-11-29)
+## Checkpoint (2026-11-29, Argo CD)
 
-**Branch:** `main`. The full path worked end to end: merge to `main`, tests, image build, push to ACR, deploy to k3s. The site answered on `/readyz` with the database connected. Azure resources are billed until destroyed (see the last rebuild step).
+**Branch:** `argocd-gitops`, not merged yet. Deployment was moved to GitOps with Argo CD. **The new setup has not been run yet.** The last setup that worked end to end is on `main` at commit `8c006fb`. It deployed with Ansible and Azure VM Run Command.
 
-### Setup
+### How it works
 
-- **Terraform:** resource group, ACR, GitHub identity (OIDC), network, NSG, two VMs in `southindia` (`vm-ansible` `Standard_B2ats_v2`, `vm-k3s` `Standard_B2as_v2`), Key Vault `kv-shackpulse-01`, and role assignments including a custom Run Command role for GitHub on `vm-k3s` only (21 resources).
-- **Ansible** (`ansible/site.yml`): installs k3s, sets up the ACR pull secret (refreshed every 2 hours by a systemd timer), copies secrets from Key Vault into Kubernetes, and deploys the app.
-- **Kubernetes** (`k8s/`): PostgreSQL 17 StatefulSet with a local volume, backend and frontend Deployments, Services and a Traefik Ingress.
-- **GitHub Actions** (`.github/workflows/ci.yaml`): tests, lint and image builds. On `main` it also pushes images tagged with the commit SHA, then runs `scripts/deploy-app.sh` on `vm-k3s` through Azure VM Run Command.
-- **Azure Database for PostgreSQL** was not deployed: Azure refused it in `southindia`, and returned `SkuNotAvailable` for `B1ms` in `centralindia` and `southeastasia`. The code is kept in `terraform/postgres.tf.disabled`.
+1. A merge to `main` runs the tests and builds the images.
+2. The pipeline pushes both images to ACR, tagged with the commit ID.
+3. The `update-tags` job writes the new tag into `k8s/kustomization.yml` and pushes that change to `main`.
+4. Argo CD, running inside k3s, sees the change and updates the cluster.
 
-**Known limits:** one VM (not highly available), HTTP only, no database backups, no deployment approval, no automatic rollback, no monitoring, local Terraform state. CD updates only the two application images. Kubernetes, Ansible and Terraform changes are applied by hand. Signing in through the browser has not been recorded as tested.
+| Part | What it does |
+|---|---|
+| **Terraform** | Resource group, ACR, GitHub identity (OIDC), network, NSG, two VMs in `southindia` (`vm-ansible` `Standard_B2ats_v2`, `vm-k3s` `Standard_B2as_v2`), Key Vault `kv-shackpulse-01` and role assignments |
+| **Ansible** (`ansible/site.yml`) | Installs k3s. Nothing else. |
+| **Argo CD** (`argocd/`) | Installs External Secrets, and keeps the cluster the same as the `k8s/` folder on `main` |
+| **External Secrets** | Copies the passwords from Key Vault into Kubernetes Secrets, and gets a new ACR pull token every hour. It logs in with the identity of `vm-k3s`. |
+| **Kubernetes files** (`k8s/`) | Namespace, secrets, PostgreSQL 17 StatefulSet, backend and frontend Deployments, Services and a Traefik Ingress. `kustomization.yml` lists the files and holds the image tag. |
+| **GitHub Actions** (`.github/workflows/ci.yaml`) | Tests, lint, image builds, push to ACR and the tag update. It no longer connects to the VM. |
+
+**Removed:** the deploy, ACR and secrets playbooks with their scripts, the ACR refresh timer, `scripts/deploy-app.sh` and the Run Command role for GitHub (`terraform/github-deploy-role.tf`).
+
+**Azure Database for PostgreSQL** was not deployed: Azure refused it in `southindia`, and returned `SkuNotAvailable` for `B1ms` in `centralindia` and `southeastasia`. The code is kept in `terraform/postgres.tf.disabled`.
+
+### Roll back a bad release
+
+1. On an up-to-date `main`, find the bad deploy commit: `git log --oneline -- k8s/kustomization.yml`. These commits start with `Deploy`.
+2. `git revert --no-commit <commit-id>`
+3. `git commit -m "Roll back bad release [skip ci]"` and `git push`.
+4. Argo CD puts the previous version back.
+
+Keep `[skip ci]`. Without it the pipeline rebuilds the current code, which still has the bug, and deploys it again. Fix the code before the next normal merge. A rollback does not undo database changes made by migrations.
+
+### Known limits
+
+- One VM (not highly available), HTTP only, no database backups, no deployment approval, no monitoring, local Terraform state.
+- Rollback is manual (`git revert`).
+- A green pipeline only means the tag was updated in Git. Check Argo CD to see whether the deployment worked.
+- Do not re-run old workflow runs: that can put an older version back.
+- External Secrets uses the VM identity. Its documentation marks this login method as deprecated and recommends Workload Identity. Any pod on the VM could use the same identity.
+- Argo CD itself is installed by hand, not from Git.
+- Signing in through the browser has not been tested.
 
 ### Rebuild the environment
 
-1. Install Git, the Azure CLI and Terraform 1.9 or newer. Clone this repository (or `git switch main` and `git pull`). Run `az login`.
-2. Create `terraform/terraform.tfvars` (ignored by Git) with `subscription_id`, `acr_name` and `my_ip_cidr` (your public IPv4 address followed by `/32`, in quotes). The registry name `shubhamacr01` and vault name `kv-shackpulse-01` must be globally unique. If you change one, also change it in the Ansible scripts, the files in `k8s/` and `scripts/deploy-app.sh`.
+These steps are meant for a fresh environment. **They have not been run yet.**
+
+1. Install Git, the Azure CLI and Terraform 1.9 or newer. Clone this repository and run `az login`.
+2. Create `terraform/terraform.tfvars` (ignored by Git) with `subscription_id`, `acr_name` and `my_ip_cidr` (your public IPv4 address followed by `/32`, in quotes). The registry name `shubhamacr01` and vault name `kv-shackpulse-01` must be globally unique. If you change one, also change it in the files in `k8s/`.
 3. The VMs expect the SSH key `~/.ssh/shackpulse_k3s.pub`. If needed: `ssh-keygen -t rsa -b 4096 -f "$HOME\.ssh\shackpulse_k3s"`.
 4. In `terraform/`: `terraform init`, `terraform plan`, `terraform apply`. **Billing starts here.**
 5. Add three secrets to Key Vault: `postgres-password`, `jwt-secret` and `admin-password`. Use long random values (letters and numbers) and keep them out of Git: `az keyvault secret set --vault-name kv-shackpulse-01 --name <name> --value "<value>"`. A value typed this way can stay in your shell history, so clear it afterwards.
 6. In GitHub Actions variables, update `AZURE_CLIENT_ID` (`terraform output -raw github_client_id`). Also needed: `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_LOGIN_SERVER`.
-7. Push the images: **Actions > Build > Run workflow** on `main`. **The `deploy` job is expected to fail this first time**, because the app is not on k3s yet. Check that both push jobs passed.
+7. Push the images: **Actions > Build > Run workflow** on `main`. Check that both push jobs and `update-tags` passed. `update-tags` adds a `Deploy` commit to `main`.
 8. On `vm-ansible` (`ansible_public_ip` output): `sudo apt update`, `sudo apt install -y ansible git`, `ssh-keygen -t ed25519 -f ~/.ssh/ansible_k3s -C "ansible-control"`.
 9. From your computer, connect to `vm-k3s` (`public_ip` output) and **append** the control node's `ansible_k3s.pub` line to `~/.ssh/authorized_keys` (use `>>`). Never copy a private key.
 10. On `vm-ansible`: `git clone https://github.com/B0TL0F/Azure-DevOps-Corporate-Project.git shackpulse`, then in `shackpulse/ansible` copy `inventory.ini.example` to `inventory.ini` and set the `k3s_private_ip` output.
-11. First deployment, using the commit the workflow built in step 7: `eval "$(ssh-agent -s)"`, `ssh-add ~/.ssh/ansible_k3s`, then `ansible-playbook -i inventory.ini site.yml -e image_tag=$(git rev-parse HEAD)`. Make sure `main` has not moved since step 7.
-12. Open `http://<public_ip>/`. Sign in as `admin@devopsshack.com` with the `admin-password` secret. HTTP is not encrypted: test only, on a trusted network, with no real data.
-13. After this, merges to `main` deploy automatically.
-14. When finished, run `terraform destroy` on the computer that ran `apply`. This deletes the database, its data and the Key Vault secrets. Check that `az group exists --name rg-shackpulse` prints `false`.
+11. Install k3s: `eval "$(ssh-agent -s)"`, `ssh-add ~/.ssh/ansible_k3s`, then `ansible-playbook -i inventory.ini site.yml`.
+12. On `vm-k3s`, install Argo CD:
+    ```bash
+    sudo k3s kubectl create namespace argocd
+    sudo k3s kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.3/manifests/install.yaml
+    sudo k3s kubectl -n argocd rollout status deployment/argocd-server --timeout=300s
+    ```
+13. On `vm-k3s`, give Argo CD the two applications. These links work only after `argocd-gitops` is merged into `main`.
+    ```bash
+    sudo k3s kubectl apply -f https://raw.githubusercontent.com/B0TL0F/Azure-DevOps-Corporate-Project/main/argocd/external-secrets.yml
+    sudo k3s kubectl apply -f https://raw.githubusercontent.com/B0TL0F/Azure-DevOps-Corporate-Project/main/argocd/shackpulse.yml
+    ```
+14. Check, and wait a few minutes if needed: `sudo k3s kubectl -n argocd get applications` should show both as `Synced` and `Healthy`. `sudo k3s kubectl -n shackpulse get externalsecrets,pods` should show the secrets ready and the pods running.
+15. Open `http://<public_ip>/`. Sign in as `admin@devopsshack.com` with the `admin-password` secret. HTTP is not encrypted: test only, on a trusted network, with no real data.
+16. After this, merges to `main` deploy automatically through Argo CD.
+17. When finished, run `terraform destroy` on the computer that ran `apply`. This deletes the database, its data and the Key Vault secrets. Check that `az group exists --name rg-shackpulse` prints `false`.
 
-While resources are destroyed, the push and deploy jobs on `main` fail. Add `[skip ci]` to a commit message to skip the workflow.
-
-These rebuild steps were written from the working setup but have not been run again from scratch.
+While resources are destroyed, the push jobs on `main` fail. Add `[skip ci]` to a commit message to skip the workflow.
 
 ### Next steps
 
-1. Practise explaining each file for interviews.
-2. Improvements: HTTPS, database backups, deployment approval, rollback, monitoring (Prometheus and Grafana), security scanning, network policies, remote Terraform state, automating the control node setup, Docker Compose.
+1. Replace `REPLACE_WITH_TENANT_ID` in `k8s/acr-secret.yml` with the tenant ID.
+2. Merge `argocd-gitops`, rebuild the environment with the steps above and record whether it worked.
+3. Practise explaining each file for interviews.
+4. Improvements: HTTPS, database backups, deployment approval, automatic rollback (Argo Rollouts), monitoring (Prometheus and Grafana), security scanning, network policies, remote Terraform state, Workload Identity, Docker Compose.
 
 ## DevOps work to build
 
@@ -131,4 +174,4 @@ These rebuild steps were written from the working setup but have not been run ag
 
 ## How this was built
 
-The DevOps setup was built with the help of an AI assistant (Claude Code). The project owner wrote many of the Terraform and Ansible files with guidance and review, ran the setup and fixed errors along the way. The assistant wrote some files on request, including parts of the pipeline, the shell scripts, the Kubernetes files, the Key Vault and deployment role Terraform, and several playbooks. The application code is credited above.
+The DevOps setup was built with the help of an AI assistant (Claude Code). The project owner wrote many of the Terraform and Ansible files with guidance and review, ran the setup and fixed errors along the way. The assistant wrote some files on request, including parts of the pipeline, the shell scripts, the Kubernetes files, the Key Vault and deployment role Terraform, several playbooks, and the move to Argo CD and External Secrets. The application code is credited above.

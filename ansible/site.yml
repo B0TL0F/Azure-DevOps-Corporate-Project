@@ -1,6 +1,4 @@
 ---
-# Runs all the playbooks in order
+# Ansible is only used to install k3s.
+# Everything inside the cluster is managed by Argo CD.
 - ansible.builtin.import_playbook: install-k3s.yml
-- ansible.builtin.import_playbook: setup-acr.yml
-- ansible.builtin.import_playbook: setup-secrets.yml
-- ansible.builtin.import_playbook: deploy.yml

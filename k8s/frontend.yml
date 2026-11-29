@@ -29,9 +29,12 @@ spec:
       labels:
         app: frontend
     spec:
+      # Secret used to pull the image from our registry
+      imagePullSecrets:
+        - name: acr-pull
       containers:
         - name: frontend
-          image: shubhamacr01.azurecr.io/shackpulse-web:{{ image_tag }}
+          image: shubhamacr01.azurecr.io/shackpulse-web
           ports:
             - containerPort: 8080
           env:

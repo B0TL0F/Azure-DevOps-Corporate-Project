@@ -1,0 +1,27 @@
+# Tells Argo CD to keep the cluster the same as the k8s folder on main
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shackpulse
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/B0TL0F/Azure-DevOps-Corporate-Project.git
+    targetRevision: main
+    path: k8s
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shackpulse
+  syncPolicy:
+    automated:
+      selfHeal: true     # undo changes made by hand in the cluster
+      prune: false       # do not delete things automatically
+    syncOptions:
+      - SkipDryRunOnMissingResource=true
+    retry:               # try again if External Secrets is not ready yet
+      limit: 10
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 3m
