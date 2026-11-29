@@ -49,7 +49,7 @@ export function Login() {
       <Brand />
       <div className="auth-card">
         <h1>Sign in</h1>
-        <p className="muted">Use your DevOps Shack account.</p>
+        <p className="muted">Use your DevOps Shack account. Deployed with Argo CD.</p>
         <form onSubmit={submit} className="stack">
           <Field label="Work email"><input type="email" autoComplete="username" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           <Field label="Password"><input type="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></Field>
