@@ -1,0 +1,32 @@
+---
+  - name: Install k3s
+    hosts: k3s
+    become: true
+    tasks:
+      - name: K3s Download
+        ansible.builtin.get_url:
+          url: https://get.k3s.io
+          dest: /usr/local/bin/k3s-install.sh
+          mode: "0755"
+      - name: K3s Install and Setup
+        ansible.builtin.command:
+          cmd: /usr/local/bin/k3s-install.sh
+          creates: /usr/local/bin/k3s
+        environment:
+          INSTALL_K3S_CHANNEL: stable
+      - name: Ensure K3s is running
+        ansible.builtin.systemd_service:
+          name: k3s
+          state: started
+          enabled: true
+      - name: Wait for the node to be ready
+        ansible.builtin.command:
+          cmd: k3s kubectl wait --for=condition=Ready node --all --timeout=60s
+        register: node_status
+        until: node_status.rc == 0
+        retries: 10
+        delay: 10
+        changed_when: false
+      - name: Show Result
+        ansible.builtin.debug:
+          var: node_status.stdout_lines

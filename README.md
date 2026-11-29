@@ -78,48 +78,46 @@ The backend tests need a running PostgreSQL. By default they connect to `localho
 - The official nginx container images render files from `/etc/nginx/templates/*.template` into `/etc/nginx/conf.d/` at start, filling in environment variables.
 - For local development, `npm run dev` serves on port `5173` and forwards `/api` to `http://localhost:8080`.
 
-## Checkpoint (2026-11-28)
+## Checkpoint (2026-11-29)
 
-**Branch:** `main`. **Current work:** moving to k3s on one Azure VM, in place of AKS (lower cost, small vCPU quota). One VM is not highly available.
+**Branch:** `main`. All Azure resources of this project are destroyed.
+
+**Setup:** two VMs in `southindia` on one subnet. `vm-ansible` (`Standard_B2ats_v2`) is the Ansible control node. `vm-k3s` (`Standard_B2as_v2`) runs single-node k3s, which is not highly available. Together they use the whole quota of 4 vCPUs. Compute costs about USD 0.12 per hour (retail), excluding disks, public IPs, registry, data transfer and tax.
 
 | Item | Status |
 |---|---|
 | Backend and frontend `Dockerfile` and `.dockerignore` | Done. Images build in CI. **Containers not run or tested yet.** |
-| GitHub Actions (`.github/workflows/ci.yaml`) | Done: tests, lint, image builds, and on `main` an OIDC login and push to ACR tagged with the commit SHA. Verified working. |
-| Terraform: resource group, registry, GitHub identity | Done and verified. |
-| GitHub repository variables | Added: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_LOGIN_SERVER` |
-| Terraform: `network.tf` (VNet, subnet) and `security.tf` (NSG: SSH from my IP only, 80 and 443 open, no 6443) | Written. Valid, planned, **never applied**. |
-| Change region to `southindia` | **Not done.** The default `location` is still `centralindia`. |
-| `vm.tf`, VM identity with registry access, cloud-init for k3s | Not started |
+| GitHub Actions (`.github/workflows/ci.yaml`) | Done and verified earlier: tests, lint, image builds, and on `main` an OIDC login and push to ACR tagged with the commit SHA. |
+| Terraform: resource group, registry, GitHub identity, network, NSG, both VMs, `AcrPull` role for `vm-k3s` | Done. Applied successfully (16 resources), then destroyed. |
+| Ansible: `ansible/install-k3s.yml` | Done. Node `Ready`, system pods healthy, second run `changed=0`. |
+| k3s login to ACR | Not started. The `AcrPull` role alone does not let k3s pull images. |
 | PostgreSQL, Kubernetes files, deployment, remote state, Docker Compose | Not started |
 
-### VM size findings (checked 2026-11-28)
+### Rebuild the environment
 
-- In `centralindia`, the search for unrestricted 2 vCPU, 4 to 8 GB x64 sizes found only confidential VM (DC-series) sizes.
-- Chosen: `Standard_B2as_v2` (2 vCPU, 8 GB) in `southindia`. Retail Linux price seen: about USD 0.11 per hour, excluding disk, public IP, registry, data transfer and tax. Regional quota there: 4 vCPUs.
-
-### Continue on another device
-
-1. Install Git, the Azure CLI and Terraform 1.9 or newer.
-2. Clone this repository and stay on `main`. If it is already cloned, run `git switch main` and `git pull`.
-3. Run `az login` and check the selected subscription with `az account show`.
-4. Create `terraform/terraform.tfvars` (ignored by Git) with:
-   - `subscription_id`
-   - `acr_name` (used so far: `shubhamacr01`; must be globally unique)
-   - `my_ip_cidr`: your current public IPv4 address followed by `/32`, in quotes. It differs between networks.
-5. Terraform state is local and is not in Git. Destroy resources on the device that created them. To check that nothing is left: `az group exists --name rg-shackpulse` should print `false`.
+1. Install Git, the Azure CLI and Terraform 1.9 or newer. Clone this repository, or run `git switch main` and `git pull`.
+2. Run `az login` and check the subscription with `az account show`.
+3. Create `terraform/terraform.tfvars` (ignored by Git) with `subscription_id`, `acr_name` (used so far: `shubhamacr01`; must be globally unique) and `my_ip_cidr` (your current public IPv4 address followed by `/32`, in quotes).
+4. SSH key on your computer: the VMs expect `~/.ssh/shackpulse_k3s.pub`. If it does not exist: `ssh-keygen -t rsa -b 4096 -f "$HOME\.ssh\shackpulse_k3s"` (PowerShell).
+5. In `terraform/`: `terraform init`, `terraform plan` (16 to add), `terraform apply`. **Billing starts here.**
+6. In GitHub Actions variables, update `AZURE_CLIENT_ID` (`terraform output -raw github_client_id`). The other variables are `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` and `ACR_LOGIN_SERVER`.
+7. Connect to the control node: `ssh -i "$HOME\.ssh\shackpulse_k3s" azureuser@<ansible_public_ip>`. There: `sudo apt update`, `sudo apt install -y ansible`, then `ssh-keygen -t ed25519 -f ~/.ssh/ansible_k3s -C "ansible-control"`.
+8. From your computer, connect to `vm-k3s` (`public_ip` output) and **append** the control node's `ansible_k3s.pub` line to `~/.ssh/authorized_keys` (use `>>`). Never copy a private key between machines.
+9. Copy `ansible/inventory.ini.example` to `ansible/inventory.ini` (ignored by Git) and set the `k3s_private_ip` output. Run `mkdir -p ~/ansible` on the control node, then copy `inventory.ini` and `install-k3s.yml` there with `scp`. Use LF line endings.
+10. On the control node, if the key has a passphrase, run `eval "$(ssh-agent -s)"` and `ssh-add ~/.ssh/ansible_k3s`. In `~/ansible`: `ansible -i inventory.ini k3s -m ping`, then `ansible-playbook -i inventory.ini install-k3s.yml`.
+11. When finished, run `terraform destroy` in `terraform/` on the computer that ran `apply` (state is local). Check that `az group exists --name rg-shackpulse` prints `false`.
 
 ### Next steps
 
-1. Confirm that all Azure resources are destroyed.
-2. Change the default `location` in `terraform/variables.tf` to `southindia`. Run `terraform plan`; it should show 9 resources to add.
-3. Write `vm.tf`: public IP, network interface and Linux VM (`Standard_B2as_v2`, SSH key login). Do not apply until it is reviewed. Stop (deallocate) or destroy the VM after each session.
-4. Give the VM a managed identity with `AcrPull`, and set up k3s authentication to the registry (ACR tokens expire).
-5. Install k3s with cloud-init. k3s includes Traefik. Reach the Kubernetes API through an SSH tunnel.
-6. After each `terraform apply`, update the GitHub variable `AZURE_CLIENT_ID` (`terraform output -raw github_client_id`), then run the workflow on `main` to push the images again. While Azure resources are destroyed, the push job on `main` fails. Add `[skip ci]` to a commit message to skip the workflow.
-7. PostgreSQL, Kubernetes files, manual deployment, then automated deployment (consider Azure VM Run Command with OIDC; avoid a self-hosted runner on a public repository).
+1. Rebuild the environment, then run the workflow on `main` (**Actions > Build > Run workflow**) to push the images.
+2. Set up k3s authentication to ACR using the VM identity, with Ansible (ACR tokens expire, so they need refreshing).
+3. Create PostgreSQL with Terraform.
+4. Write the Kubernetes files and deploy manually. Reach the Kubernetes API through an SSH tunnel; k3s includes Traefik.
+5. Automate the deployment in GitHub Actions (consider Azure VM Run Command with OIDC; avoid a self-hosted runner on a public repository).
 
-Later improvements: security scanning, Key Vault, HTTPS, autoscaling, network policies, a separate PROD environment, monitoring, remote Terraform state and Docker Compose.
+While Azure resources are destroyed, the image push job on `main` fails. Add `[skip ci]` to a commit message to skip the workflow.
+
+Later improvements: automate the control node setup, security scanning, Key Vault, HTTPS, autoscaling, network policies, a separate PROD environment, monitoring, remote Terraform state and Docker Compose.
 
 ## DevOps work to build
 
