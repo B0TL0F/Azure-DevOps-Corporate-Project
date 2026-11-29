@@ -1,0 +1,6 @@
+---
+# Runs all the playbooks in order
+- ansible.builtin.import_playbook: install-k3s.yml
+- ansible.builtin.import_playbook: setup-acr.yml
+- ansible.builtin.import_playbook: setup-secrets.yml
+- ansible.builtin.import_playbook: deploy.yml

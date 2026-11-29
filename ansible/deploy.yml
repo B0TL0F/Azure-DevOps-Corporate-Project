@@ -1,0 +1,60 @@
+---
+- name: Deploy the application to k3s
+  hosts: k3s
+  become: true
+  vars:
+    # The commit ID of the images in ACR
+    image_tag: "877bed5dc0e5d6130bd0e20de367f93f9ad78403"
+    app_files:
+      - postgres.yml
+      - backend.yml
+      - frontend.yml
+      - ingress.yml
+  tasks:
+    # If the app is already running, keep its version, so that
+    # this playbook does not undo a deployment made by the pipeline
+    - name: Check which version is running
+      ansible.builtin.command:
+        cmd: k3s kubectl -n shackpulse get deployment backend -o jsonpath={.spec.template.spec.containers[0].image}
+      register: running_image
+      changed_when: false
+      failed_when: false
+
+    - name: Use the running version
+      ansible.builtin.set_fact:
+        image_tag: "{{ running_image.stdout.split(':') | last }}"
+      when: running_image.rc == 0
+
+    - name: Create a folder for the Kubernetes files
+      ansible.builtin.file:
+        path: /opt/shackpulse/k8s
+        state: directory
+        mode: "0755"
+
+    # "template" copies each file and fills in the image tag
+    - name: Copy the Kubernetes files to k3s
+      ansible.builtin.template:
+        src: "../k8s/{{ item }}"
+        dest: "/opt/shackpulse/k8s/{{ item }}"
+        mode: "0644"
+      loop: "{{ app_files }}"
+
+    - name: Apply the Kubernetes files
+      ansible.builtin.command:
+        cmd: "k3s kubectl apply -f /opt/shackpulse/k8s/{{ item }}"
+      loop: "{{ app_files }}"
+      register: apply_result
+      changed_when: "'created' in apply_result.stdout or 'configured' in apply_result.stdout"
+
+    - name: Wait until PostgreSQL is ready
+      ansible.builtin.command:
+        cmd: k3s kubectl -n shackpulse rollout status statefulset/postgres --timeout=180s
+      changed_when: false
+
+    - name: Wait until the backend and frontend are ready
+      ansible.builtin.command:
+        cmd: "k3s kubectl -n shackpulse rollout status deployment/{{ item }} --timeout=240s"
+      loop:
+        - backend
+        - frontend
+      changed_when: false

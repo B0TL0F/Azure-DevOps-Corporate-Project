@@ -1,0 +1,57 @@
+---
+# Gives the frontend a fixed name inside the cluster
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: shackpulse
+spec:
+  selector:
+    app: frontend
+  ports:
+    - port: 8080
+      targetPort: 8080
+
+---
+# Runs the website (nginx)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: shackpulse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: shubhamacr01.azurecr.io/shackpulse-web:{{ image_tag }}
+          ports:
+            - containerPort: 8080
+          env:
+            # nginx sends /api requests to this address
+            - name: API_UPSTREAM
+              value: "http://backend:8080"
+          readinessProbe:
+            httpGet:
+              path: /nginx-health
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /nginx-health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
