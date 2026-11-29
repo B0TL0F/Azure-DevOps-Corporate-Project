@@ -6,7 +6,7 @@ variable "subscription_id" {
 variable "location" {
   type        = string
   description = "location for resources"
-  default     = "centralindia"
+  default     = "southindia"
 }
 
 variable "resource_group_name" {
@@ -23,4 +23,22 @@ variable "acr_name" {
 variable "my_ip_cidr" {
   type        = string
   description = "My Public IP"
+}
+
+variable "vm_size" {
+  type        = string
+  description = "VM sizing"
+  default     = "Standard_B2as_v2"
+}
+
+variable "sshkey" {
+  type        = string
+  description = "SSH Public key"
+  default     = "~/.ssh/shackpulse_k3s.pub"
+}
+
+variable "vm_size_ansible" {
+  type        = string
+  description = "Ansible VM sizing"
+  default     = "Standard_B2ats_v2"
 }
