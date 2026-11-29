@@ -11,4 +11,5 @@ junit.xml
 *.tfstate*
 *.tfvars
 *.tfplan
+tfplan
 ansible/inventory.ini
